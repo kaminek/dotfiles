@@ -40,4 +40,4 @@ alias  u='export AWS_REGION=us-east-1'
 alias  a='export AWS_REGION=ap-northeast-1'
 
 # claude with second account config
-alias  cc='CLAUDE_CONFIG_DIR=$HOME/work/perso/claude claude --dangerously-skip-permissions'
+alias  cc='CLAUDE_CONFIG_DIR=$HOME/work/perso/claude claude --settings $HOME/.claude/profiles/perso.json --dangerously-skip-permissions'
