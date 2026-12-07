@@ -1,0 +1,50 @@
+# vim:ft=zsh
+
+# mnemonic: [C]laude [W]orkspace
+# cw <task>   pick repos (fzf, tab = multi), worktrees <repo>/.claude/worktrees/<task>
+#             on branch kaminek/<task> (created if missing; reuses local/remote branch),
+#             launch claude in 1st, --add-dir the rest
+# cw          prompts for task, prefilled with random inf-NNNN (edit it, or clear = no worktree)
+# CW_ROOT overrides the repo root (default ~/work/pro). Extra args after task go to claude.
+
+local root=${CW_ROOT:-$HOME/work/pro} task=$1
+if [[ -n $task ]]; then
+	shift
+else
+	printf -v task inf-%04d $((RANDOM%10000))
+	vared -p 'worktree name (clear = none): ' task
+	task=${${task// /-}:l}
+fi
+
+local -a repos dirs
+repos=(${(f)"$(cd $root && for d in */.git(N); do print -- " ${d%/.git}"; done |
+	fzf -m --marker='✅' --color='selected-fg:green:bold' --header="[claude:${task:-repos}] tab=select enter=go esc×2=quit" \
+		--bind 'esc:transform:[[ $FZF_PROMPT == "esc again to quit > " ]] && echo abort || echo "change-prompt(esc again to quit > )"' \
+		--bind 'change:change-prompt(> )' \
+		--preview="r={}; r=\${r# }; git -C $root/\$r log --oneline -5 --format='%h %ar %s'; echo; git -C $root/\$r status -sb | head -15")"})
+repos=(${repos# })
+(( $#repos )) || return 1
+
+local r wt br
+for r in $repos; do
+	if [[ -z $task ]]; then dirs+=($root/$r); continue; fi
+	wt=$root/$r/.claude/worktrees/$task br=kaminek/$task
+	if [[ ! -d $wt ]]; then
+		# fresh start: fetch origin, base new branch on latest origin default branch
+		print -- "fetching $r..."
+		git -C $root/$r fetch -q origin || return 1
+		git -C $root/$r rev-parse -q --verify origin/HEAD >/dev/null ||
+			git -C $root/$r remote set-head -q origin -a || return 1
+		if git -C $root/$r rev-parse -q --verify $br >/dev/null ||
+			git -C $root/$r rev-parse -q --verify origin/$br >/dev/null; then
+			git -C $root/$r worktree add -q $wt $br
+		else
+			git -C $root/$r worktree add -q --no-track -b $br $wt origin/HEAD
+		fi || return 1
+	fi
+	dirs+=($wt)
+done
+
+local -a add
+for r in ${dirs[2,-1]}; add+=(--add-dir $r)
+(cd $dirs[1] && CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1 claude $add "$@")
