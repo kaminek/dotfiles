@@ -11,72 +11,46 @@
 #
 ###############################################################################
 
+
 #==============================================================================
 #       General
 #==============================================================================
 
-# Internal functions
-
 # Returns whether the given command is executable or aliased.
-_has() {
-  return $(command -v $1 >/dev/null 2>&1)
-}
+_has() { (( $+commands[$1] || $+aliases[$1] || $+functions[$1] )) }
 
-# Returns whether the current host type is what we think it is. (HOSTTYPE is
-# set later.)
-_is() {
-  return $([ "$HOSTTYPE" = "$1" ])
-}
+# Cache dir for generated init scripts / completion dump
+_zcache=${XDG_CACHE_HOME:-$HOME/.cache}/zsh
+[[ -d $_zcache ]] || mkdir -p $_zcache
 
-# Returns whether the given statement executed cleanly.
-_try() {
-  return $(eval $* >/dev/null 2>&1)
-}
-
-_prepend_to_path() {
-  if ! [ -d $1 ]; then
-    mkdir -p $1
+# `eval "$(cmd ...)"` served from a cache file. Regenerated when the binary's
+# resolved path changes (nix store path on upgrade) or the binary gets newer.
+# usage: _cached_eval <binary name or absolute path> <command...>
+_cached_eval() {
+  local bin=${${commands[$1]:-$1}:A} f=$_zcache/eval-${1:t}.zsh hdr
+  [[ -x $bin ]] || return 0
+  shift
+  [[ -r $f ]] && read -r hdr <$f
+  if [[ $hdr != "# $bin" || $bin -nt $f ]]; then
+    { print -r -- "# $bin"; "$@" } >|$f.$$ && mv -f $f.$$ $f || { rm -f $f.$$; return 1 }
   fi
-  export PATH="$PATH:$1"
-}
-
-_append_to_path() {
-  if ! [ -d $1 ]; then
-    mkdir -p $1
-  fi
-  export PATH="$1:$PATH"
+  source $f
 }
 
 # Enviroment variables
 
 export DEFAULT_USER=$USER
-export ZSH=$HOME/.oh-my-zsh
 export PAGER=less
 
 # Use custom path for tmux socket
 export TMUX_TMPDIR=$HOME/.tmux
 
-if _has hostname; then
-  HOSTNAME=$(hostname)
-elif _has uname; then
-  HOSTNAME=$(uname -n)
-else
-  HOSTNAME="unknown"
-fi
-export HOSTNAME
-
-# HOSTTYPE = { Linux | OpenBSD | SunOS | etc. }
-if _has uname; then
-  HOSTTYPE=$(uname -s)
-else
-  HOSTTYPE="unknown"
-fi
-export HOSTTYPE
+# zsh builtins, no fork ($HOSTTYPE is zsh's arch, e.g. arm64)
+export HOSTNAME=$HOST
 
 # GoLang
 export GOPATH="$HOME/.go"
 export GOBIN="$GOPATH/bin"
-_append_to_path $GOBIN
 
 # Language env
 export LC_ALL=en_US.UTF-8
@@ -101,15 +75,9 @@ k9s() {
 
 export STARSHIP_CONFIG="$HOME/.config/starship/starship.toml"
 
-# gcloud sdk
-_append_to_path /opt/homebrew/share/google-cloud-sdk/bin
-
 #==============================================================================
 #       Configuration
 #==============================================================================
-
-# Command auto-correction.
-ENABLE_CORRECTION="false"
 
 # History
 HISTFILE=$HOME/.zsh_history
@@ -135,11 +103,9 @@ setopt nonomatch
 #       Functions
 #==============================================================================
 
-if [ -d $HOME/.config/zsh/.zfuncs ]; then
-  fpath=($HOME/.config/zsh/.zfuncs $fpath)
-  # Load custom function/cmd
-  autoload -Uz kp sshc _eza
-fi
+fpath=($HOME/.config/zsh/.zfuncs $fpath)
+# Load custom function/cmd
+autoload -Uz kp cw _eza
 
 SSH_ENV="$HOME/.ssh/agent-environment"
 function start_agent {
@@ -159,18 +125,27 @@ function gpg_restart {
 }
 
 #==============================================================================
-#       Extra Custom PATH
+#       PATH
 #==============================================================================
 
-# local bins
-_prepend_to_path $HOME/.bin
-
-# local home bin path
+# -U: drop duplicates, keep first occurrence
+typeset -U path fpath
+# gcloud sdk bin comes from nix-darwin environment.systemPath
+path=(
+  $GOBIN
+  $path
+  $HOME/.bin
+  $HOME/.local/bin
+  $HOME/.cargo/bin
+  $HOME/.krew/bin
+  $HOME/.bun/bin
+  # nvim mason tool bins (pyrefly, ruff, ...) — also used by Claude Code LSP
+  $HOME/.local/share/nvim/mason/bin
+)
 export LOCAL_PATH=$HOME/.local/bin
-_prepend_to_path $LOCAL_PATH
 
-# Cargo bin path
-_prepend_to_path $HOME/.cargo/bin
+# homebrew first: fzf/mise/... below are looked up on PATH
+_cached_eval /opt/homebrew/bin/brew /opt/homebrew/bin/brew shellenv
 
 if _has kubectl; then
   # cache the completion (~240ms to generate); refresh when the binary changes
@@ -179,47 +154,28 @@ if _has kubectl; then
     kubectl completion zsh >| $_kubectl_comp
   fi
   unset _kubectl_comp
-  _prepend_to_path $HOME/.krew/bin
 fi
-
-# Bun bin path
-_prepend_to_path $HOME/.bun/bin
-
-# nvim mason tool bins (pyrefly, ruff, ...) — also used by Claude Code LSP
-_prepend_to_path $HOME/.local/share/nvim/mason/bin
 
 #==============================================================================
 #       Key bindings
 #==============================================================================
 
-# Alias the main keymap to the viins keymap.
 bindkey -e
-# get to vi normal mode with the key sequence ^X^V
 
 #==============================================================================
-#       Zsh Plugin Manager
+#       Zsh plugins (antidote static bundle)
 #==============================================================================
 
-# zplug
-export ZPLUG_HOME=/opt/homebrew/opt/zplug
-source $ZPLUG_HOME/init.zsh
-
-zplug zsh-users/zsh-autosuggestions
-zplug zsh-users/zsh-completions
-
-# Syntax highlighting bundle.
-zplug zdharma-continuum/fast-syntax-highlighting
-
-# Install plugins if there are plugins that have not been installed
-if ! zplug check; then
-  printf "Install? [y/N]: "
-  if read -q; then
-    echo
-    zplug install
+# antidote is only sourced when .zsh_plugins.txt changed; otherwise the
+# pre-generated static bundle is sourced directly (plain `source`, no manager).
+() {
+  local txt=$HOME/.config/zsh/.zsh_plugins.txt bundle=$_zcache/zsh_plugins.zsh
+  if [[ ! $bundle -nt $txt ]]; then
+    source ${HOMEBREW_PREFIX:-/opt/homebrew}/opt/antidote/share/antidote/antidote.zsh
+    antidote bundle <$txt >|$bundle
   fi
-fi
-
-zplug load
+  source $bundle
+}
 
 #==============================================================================
 #       Misc
@@ -228,13 +184,13 @@ zplug load
 # Colored man pages using less as pager
 man() {
   env \
-    LESS_TERMCAP_mb=$(printf "\e[1;31m") \
-    LESS_TERMCAP_md=$(printf "\e[1;31m") \
-    LESS_TERMCAP_me=$(printf "\e[0m") \
-    LESS_TERMCAP_se=$(printf "\e[0m") \
-    LESS_TERMCAP_so=$(printf "\e[1;44;33m") \
-    LESS_TERMCAP_ue=$(printf "\e[0m") \
-    LESS_TERMCAP_us=$(printf "\e[1;32m") \
+    LESS_TERMCAP_mb=$'\e[1;31m' \
+    LESS_TERMCAP_md=$'\e[1;31m' \
+    LESS_TERMCAP_me=$'\e[0m' \
+    LESS_TERMCAP_se=$'\e[0m' \
+    LESS_TERMCAP_so=$'\e[1;44;33m' \
+    LESS_TERMCAP_ue=$'\e[0m' \
+    LESS_TERMCAP_us=$'\e[1;32m' \
     man "$@"
 }
 
@@ -245,63 +201,47 @@ man() {
 # Aliases
 [[ -f $HOME/.config/zsh/.aliases ]] && source $HOME/.config/zsh/.aliases
 
-# Set up fzf key bindings and fuzzy completion
-source <(fzf --zsh)
-# Custom FZF cmd
-# User ripgrep as search for fzf
-if _has fzf && _has fd; then
+# fzf: env must be set before its init is sourced
+if _has fzf; then
   export FZF_COMPLETION_TRIGGER='**'
   export FZF_COMPLETION_OPTS='--border --info=inline'
-  #export FZF_DEFAULT_COMMAND='rg --files --no-ignore-vcs --hidden'
-  export FZF_DEFAULT_COMMAND='fd --type f --strip-cwd-prefix'
-  export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
   export FZF_DEFAULT_OPTS='
   --color fg:252,bg:233,hl:67,fg+:252,bg+:235,hl+:81
   --color info:144,prompt:161,spinner:135,pointer:135,marker:118
   '
-  # disable history (managed by atuin)
+  # disable history binding (managed by atuin)
   export FZF_CTRL_R_COMMAND=""
-  # - The first argument to the function ($1) is the base path to start traversal
-  _fzf_compgen_path() {
-    fd --hidden --follow --exclude ".git" . "$1"
-  }
-  # Use fd to generate the list for directory completion
-  _fzf_compgen_dir() {
-    fd --type d --hidden --follow --exclude ".git" . "$1"
-  }
-  # (EXPERIMENTAL) Advanced customization of fzf options via _fzf_comprun function
-  # - The first argument to the function is the name of the command.
-  # - You should make sure to pass the rest of the arguments to fzf.
-  #_fzf_comprun() {
-  #  local command=$1
-  #  shift
-
-  #  case "$command" in
-  #    cd)           fzf "$@" --preview 'tree -C {} | head -200' ;;
-  #    export|unset) fzf "$@" --preview "eval 'echo \$'{}" ;;
-  #    ssh)          fzf "$@" --preview 'dig {}' ;;
-  #    *)            fzf "$@" ;;
-  #  esac
-  #}
+  if _has fd; then
+    export FZF_DEFAULT_COMMAND='fd --type f --strip-cwd-prefix'
+    export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
+    # - The first argument to the function ($1) is the base path to start traversal
+    _fzf_compgen_path() {
+      fd --hidden --follow --exclude ".git" . "$1"
+    }
+    # Use fd to generate the list for directory completion
+    _fzf_compgen_dir() {
+      fd --type d --hidden --follow --exclude ".git" . "$1"
+    }
+  fi
+  _cached_eval fzf fzf --zsh
 fi
 
-# SSH agent
-if [ -f "${SSH_ENV}" ]; then
-  . "${SSH_ENV}" >/dev/null
-  #ps ${SSH_AGENT_PID} doesn't work under cywgin
-  ps -ef | grep ${SSH_AGENT_PID} | grep ssh-agent$ >/dev/null || {
+# SSH agent: macOS already has a launchd agent (keys via UseKeychain/AddKeysToAgent)
+if [[ $OSTYPE != darwin* ]]; then
+  if [ -f "${SSH_ENV}" ]; then
+    . "${SSH_ENV}" >/dev/null
+    kill -0 $SSH_AGENT_PID 2>/dev/null || start_agent
+  else
     start_agent
-  }
-else
-  start_agent
+  fi
 fi
 
 # certs bundle
-if _is Darwin; then
+if [[ $OSTYPE == darwin* ]]; then
   export CURL_CA_BUNDLE=/etc/ssl/cert.pem
   export REQUESTS_CA_BUNDLE=/etc/ssl/cert.pem
   export SSL_CERT_FILE=/etc/ssl/cert.pem
-elif _is Linux; then
+elif [[ $OSTYPE == linux* ]]; then
   export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
   export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
   export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
@@ -315,13 +255,25 @@ fi
 [[ -f $HOME/.custom_envs ]] \
   && source $HOME/.custom_envs
 
-# Call upon launch if not in tmux
-! [[ -n $TMUX ]] && fastfetch
+#==============================================================================
+#       Completion
+#==============================================================================
 
+# Full compinit (with compaudit) only when the dump is >24h old or an fpath
+# dir changed; otherwise -C reuses the dump as-is. `rm -f ~/.cache/zsh/zcompdump-*` to force.
 autoload -Uz compinit
-# -d: persist the dump, else compinit rebuilds from 32 fpath dirs every shell (~1.6s)
-compinit -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump-${ZSH_VERSION}"
-autoload -U +X bashcompinit && bashcompinit
+() {
+  local d dump=$1
+  local -a stale=($dump(N.mh+24))
+  for d in $fpath; [[ $d -nt $dump ]] && stale+=($d)
+  if [[ ! -s $dump ]] || (( $#stale )); then
+    rm -f $dump
+    compinit -d $dump
+    { zcompile $dump } &!
+  else
+    compinit -C -d $dump
+  fi
+} $_zcache/zcompdump-$ZSH_VERSION
 
 # eza alias completions
 compdef _eza eza
@@ -336,34 +288,34 @@ zstyle ':completion:*' menu select
 zstyle ':completion:*' completer _complete
 zstyle ':completion:*:descriptions' format '[%d]'
 zstyle ':completion:*:git-*:*' verbose yes
-source <(carapace _carapace)
+# bridge shims dir; carapace's init only exports it when missing at generation time
+path=("${XDG_CONFIG_HOME:-$HOME/Library/Application Support}/carapace/bin" $path)
+_cached_eval carapace carapace _carapace
 
 # kubectl alias completion — after carapace so it takes precedence for `k`
 compdef k=kubectl
 
-# terraform/aws now handled by carapace; disable bash compspec overrides
-# if _has terraform; then
-#   complete -o nospace -C /usr/bin/terraform terraform
-# fi
-#
-# if _has aws; then
-#   complete -C '/sbin/aws_completer' aws
-# fi
+#==============================================================================
+#       Shell integrations
+#==============================================================================
 
-eval "$(zoxide init zsh)"
+_cached_eval zoxide zoxide init zsh
+_cached_eval atuin atuin init zsh
+_cached_eval direnv direnv hook zsh
 
-[[ -f $HOME/.cargo/env ]] && source "$HOME/.cargo/env"
+# mise: `mise activate` bakes the current $PATH into its output, so the cache is
+# generated against a placeholder that is swapped back to a live "$PATH".
+# Nested shells (parent already activated) use the real thing so mise can
+# deactivate the inherited state first.
+_mise_activate_template() {
+  setopt localoptions pipefail
+  env -i HOME=$HOME PATH=__MISE_PATH__ ${commands[mise]} activate zsh \
+    | sed -e 's/=__MISE_PATH__$/="$PATH"/' -e "s/__MISE_PATH__'\$/'\"\$PATH\"/"
+}
+if [[ -n $__MISE_ORIG_PATH ]]; then
+  eval "$(mise activate zsh)"
+else
+  _cached_eval mise _mise_activate_template
+fi
 
-# Shell integrations
-eval "$(/opt/homebrew/bin/brew shellenv)"
-eval "$(atuin init zsh)"
-eval "$(direnv hook zsh)"
-eval "$(mise activate zsh)"
-eval "$(starship init zsh)"
-
-# OrbStack CLI integration
-[[ -f "$HOME/.orbstack/shell/init.zsh" ]] && source "$HOME/.orbstack/shell/init.zsh"
-
-
-# strix
-export PATH=/Users/amine.kherbouche/.strix/bin:$PATH
+_cached_eval starship starship init zsh
