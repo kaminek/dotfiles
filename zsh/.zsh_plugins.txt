@@ -1,0 +1,5 @@
+# antidote bundle: compiled to a static file by .zshrc when this file changes
+zsh-users/zsh-completions path:src kind:fpath
+zsh-users/zsh-autosuggestions
+# syntax highlighting must stay last
+zdharma-continuum/fast-syntax-highlighting
