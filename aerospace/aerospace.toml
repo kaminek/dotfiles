@@ -119,6 +119,10 @@ alt-tab = 'workspace-back-and-forth'
 if.app-name-regex-substring = 'finder'
 run = 'layout floating'
 
+[[on-window-detected]]
+if.app-id = 'com.neovide.neovide'
+run = 'layout floating'
+
 # Float Chrome popup windows (Bitwarden, PayPal, OAuth, etc.) instead of tiling.
 # Real tabs always carry a ' - Google Chrome - <profile>' suffix; popups don't,
 # so float any Chrome window whose title lacks 'google chrome'.

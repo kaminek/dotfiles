@@ -5,14 +5,13 @@ rex.bind("ctrl+a>ctrl+l", "pane.send_key", { key = "ctrl+l" })
 rex.bind("ctrl+a>v", "pane.split", { direction = "right" })
 rex.bind("ctrl+a>h", "pane.split", { direction = "down" })
 rex.bind("ctrl+a>c", "client.tab.new")
-rex.bind("ctrl+a>shift+c", "client.tab.new")
 rex.bind("shift+left", "client.tab.previous")
 rex.bind("shift+right", "client.tab.next")
 rex.bind("ctrl+a>shift+j", "session.next")
 rex.bind("ctrl+a>shift+k", "session.previous")
 rex.bind("ctrl+a>shift+h", "session.previous")
 rex.bind("ctrl+a>shift+l", "session.next")
-rex.bind("ctrl+a>t", "client.tab.new")
+rex.bind("ctrl+a>t", "session.switch") -- fzf session picker
 -- vim-tmux-navigator: ctrl+h/j/k/l focus panes (no prefix)
 rex.bind("ctrl+h", "pane.focus", { direction = "left" })
 rex.bind("ctrl+j", "pane.focus", { direction = "down" })
@@ -39,7 +38,26 @@ rex.bind("ctrl+a>w", "pane.go_to")
 rex.bind("ctrl+a>shift+9", "session.previous") -- (
 rex.bind("ctrl+a>shift+0", "session.next") -- )
 rex.bind("ctrl+a>[", "pane.copy_mode.enter")
+rex.bind("ctrl+a>pageup", "pane.copy_mode.enter")
 rex.bind("ctrl+a>]", "pane.paste")
+rex.bind("ctrl+a>l", "client.navigate.back") -- last-window
+rex.bind("ctrl+a>;", "client.navigate.back") -- last-pane
+rex.bind("ctrl+a>shift+[", "pane.move", { direction = "left" }) -- { swap pane
+rex.bind("ctrl+a>shift+]", "pane.move", { direction = "right" }) -- } swap pane
+rex.bind("ctrl+a>shift+e", "pane.balance") -- E spread evenly
+rex.bind("ctrl+a>f", "pane.go_to") -- find-window
+rex.bind("ctrl+a>i", "pane.view_activity") -- agents waiting/done
+rex.bind("ctrl+a>shift+;", "client.palette.toggle") -- : command prompt
+rex.bind("ctrl+a>shift+/", "client.palette.toggle") -- ? list keys
+rex.action{
+  name = "new_named_tab",
+  title = "New Named Tab",
+  run = function()
+    rex.client.queue("client.tab.new", {})
+    rex.client.queue("client.tab.rename", {})
+  end,
+}
+rex.bind("ctrl+a>shift+c", "new_named_tab") -- C new window with name
 for i = 1, 9 do
 	rex.bind("ctrl+a>" .. i, "client.tab.goto", { index = i })
 end
