@@ -26,8 +26,10 @@ The `ssh` package targets `$HOME` (not `~/.config`, the `.stowrc` default), so
 stow it separately:
 
 ```bash
-stow --target="$HOME" ssh
+stow --target="$HOME" ssh zshenv
 ```
+
+`zshenv` holds `~/.zshenv`, which sets `ZDOTDIR` to `~/.config/zsh`.
 
 After stowing, register the custom bat themes (per machine; delta/`git diff`
 warns about unknown themes otherwise):
