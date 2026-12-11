@@ -89,3 +89,18 @@ rex.action{
 }
 rex.bind("cmd+w", "close_pane_or_tab")
 rex.bind("ctrl+a>x", "close_pane_or_tab")
+
+-- Program Resume: restart these after a reboot. Programs that don't report
+-- (OSC 7577) need detect = true. Each rule matches an exact argv shape.
+-- ponytail: one file / one host only; add rules for other shapes if needed.
+rex.set("resume.trust.ssh", {
+  command = { "ssh", rex.match.any },
+  flags = { ["-A"] = "keep" },
+  detect = true,
+})
+rex.set("resume.trust.nvim", {
+  command = { "nvim", rex.match.any },
+  -- nix wrapper injects --cmd; it re-adds it on restart
+  flags = { ["--cmd"] = { "drop", values = 1 } },
+  detect = true,
+})
