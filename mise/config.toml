@@ -1,0 +1,12 @@
+[tools]
+circleci = "latest"
+"github:DeusData/codebase-memory-mcp" = "v0.9.0"
+helm-docs = "1.14.2"
+kubeconform = "latest"
+kubeseal = "latest"
+"npm:@earendil-works/pi-coding-agent" = "latest"
+pandoc = "latest"
+pre-commit = "latest"
+stripe = "latest"
+terraform-docs = "latest"
+yq = "latest"
